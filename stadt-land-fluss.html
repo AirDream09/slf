@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stadt Land Fluss</title>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<style>
+:root{--paper:#fbfcfe;--grid:#d5e3f3;--ink:#17307a;--red:#d6343f;--mark:#ffe55c;--field:#fff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--ink);font:17px/1.45 'Atkinson Hyperlegible',system-ui,sans-serif;
+background:linear-gradient(90deg,transparent 30px,var(--red) 30px 32px,transparent 32px),
+linear-gradient(var(--grid) 1px,transparent 1px) 0 0/22px 22px,
+linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/22px 22px,var(--paper)}
+main{max-width:600px;margin:auto;padding:20px 16px 40px 46px}
+h1,h2,.big{font-family:Caveat,cursive;line-height:1;margin:.3em 0}
+h1{font-size:clamp(48px,14vw,82px);transform:rotate(-3deg)}
+h2{font-size:38px}
+.big{font-size:130px;color:var(--red);text-align:center}
+input[type=text],input:not([type]){width:100%;padding:11px;font:inherit;color:var(--ink);background:var(--field);border:2px solid var(--ink);border-radius:4px}
+button{font:700 18px 'Atkinson Hyperlegible',sans-serif;padding:12px 18px;border:2px solid var(--ink);border-radius:255px 15px 225px 15px/15px 225px 15px 255px;background:var(--field);color:var(--ink);cursor:pointer;box-shadow:3px 3px 0 var(--ink)}
+button:active{transform:translate(2px,2px);box-shadow:none}
+button.main{background:var(--mark)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+label{display:block;margin:12px 0 4px;font-weight:700}
+.row{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0;align-items:center}
+.row input{flex:1;min-width:120px}
+.chip{display:inline-block;margin:4px;padding:5px 12px;border:2px solid var(--ink);border-radius:20px;background:var(--field);cursor:pointer;font-weight:400}
+.chip:has(:checked){background:var(--mark)}
+table{width:100%;border-collapse:collapse;background:var(--field)}
+td{border:1px solid var(--ink);padding:8px;overflow-wrap:anywhere}
+.no{text-decoration:line-through;color:var(--red)}
+#msg{color:var(--red);font-weight:700;min-height:1.4em}
+.head{display:flex;justify-content:space-between;align-items:center}
+</style>
+</head>
+<body>
+<main>
+<div id="app"></div>
+<div id="msg" role="alert"></div>
+</main>
+<script>
+const CATS=['Stadt','Land','Gewässer','Sport','Beruf','Marke','Schimpfwort'];
+const PRE='slf-raum-v1-';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const say=t=>$('#msg').textContent=t;
+let peer,hostConn,isHost=false,me,code,S,name='',shown='',deadline=0,draft={};
+let conns={},got={},wait;
+
+function menu(){
+ $('#app').innerHTML=`<h1>Stadt Land Fluss</h1>
+ <p>${CATS.join(', ')}. Spielt gemeinsam, jeder am eigenen Gerät.</p>
+ <label for="n">Dein Name</label><input id="n" maxlength="16" value="${esc(name)}">
+ <div class="row"><button class="main" onclick="host()">Raum erstellen</button></div>
+ <label for="c">Oder mit Code beitreten</label>
+ <div class="row"><input id="c" inputmode="numeric" maxlength="4" placeholder="1234"><button onclick="join()">Beitreten</button></div>`;
+}
+function readName(){
+ name=$('#n').value.trim();
+ if(!name)say('Gib zuerst deinen Namen ein.');else say('');
+ return name;
+}
+function reset(text){
+ if(peer){const p=peer;peer=null;p.destroy()}
+ conns={};S=null;shown='';isHost=false;menu();say(text||'');
+}
+
+/* ---------- Host ---------- */
+function host(){
+ if(!readName())return;
+ code=String(Math.floor(1000+Math.random()*9000));
+ say('Raum wird erstellt …');
+ peer=new Peer(PRE+code);
+ peer.on('open',()=>{
+  isHost=true;me='host';say('');
+  S={phase:'lobby',players:{host:{name,score:0}},cats:[...CATS],time:120,round:0,letter:'',used:'',answers:{},votes:{},points:{}};
+  sync();
+ });
+ peer.on('connection',c=>{
+  c.on('data',d=>fromClient(c,d));
+  c.on('close',()=>{
+   if(!conns[c.peer])return;
+   delete conns[c.peer];delete S.players[c.peer];delete S.answers[c.peer];
+   sync();checkCollected();
+  });
+ });
+ peer.on('error',e=>{
+  if(e.type==='unavailable-id'){peer.destroy();host()}
+  else say('Verbindungsproblem: '+e.type);
+ });
+}
+function fromClient(c,d){
+ const id=c.peer;
+ if(d.t==='join'){
+  if(Object.keys(S.players).length>=10){c.send({t:'full'});return}
+  conns[id]=c;S.players[id]={name:String(d.name).slice(0,16),score:0};sync();
+ }else if(S.players[id])act(id,d);
+}
+function act(id,d){
+ if(d.t==='stop'&&S.phase==='play'){
+  if(S.cats.every((_,i)=>String(d.a[i]||'').trim()))collect();
+ }else if(d.t==='answers'&&S.phase==='collect'){
+  got[id]=S.cats.map((_,i)=>String(d.a[i]||'').slice(0,40));checkCollected();
+ }else if(d.t==='veto'&&S.phase==='review'){
+  const [i,p]=d.k.split('|');
+  if(p===id||!S.answers[p])return;
+  const v=S.votes[d.k]||[];
+  S.votes[d.k]=v.includes(id)?v.filter(x=>x!==id):[...v,id];
+  sync();
+ }
+}
+function startRound(){
+ let pool=[...'ABCDEFGHIJKLMNOPRSTUVWZ'].filter(l=>!S.used.includes(l));
+ if(!pool.length){S.used='';pool=[...'ABCDEFGHIJKLMNOPRSTUVWZ']}
+ S.letter=pool[Math.floor(Math.random()*pool.length)];
+ S.used+=S.letter;S.round++;S.phase='play';S.answers={};S.votes={};got={};
+ deadline=Date.now()+S.time*1000;sync();
+}
+function collect(){
+ S.phase='collect';sync();
+ wait=setTimeout(review,2500);
+}
+function checkCollected(){
+ if(S.phase==='collect'&&Object.keys(S.players).every(p=>got[p]))review();
+}
+function review(){
+ clearTimeout(wait);
+ if(S.phase!=='collect')return;
+ S.answers=got;S.phase='review';sync();
+}
+const norm=s=>s.toLowerCase().replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'');
+function valid(i,p){
+ const a=(S.answers[p]||[])[i]||'';
+ const first=a.trim().charAt(0).toUpperCase().normalize('NFD')[0];
+ const others=Object.keys(S.players).length-1;
+ return first===S.letter&&(S.votes[i+'|'+p]||[]).length<=others/2;
+}
+/* 20: einzige gültige Antwort, 10: anders als alle, 5: doppelt */
+function score(){
+ const pts={};
+ S.cats.forEach((_,i)=>{
+  const ok=Object.keys(S.answers).filter(p=>S.players[p]&&valid(i,p));
+  ok.forEach(p=>{
+   const same=ok.filter(q=>norm(S.answers[q][i])===norm(S.answers[p][i])).length;
+   pts[p]=(pts[p]||0)+(ok.length===1?20:same===1?10:5);
+  });
+ });
+ for(const p in S.players)S.players[p].score+=pts[p]||0;
+ S.points=pts;S.phase='result';sync();
+}
+function sync(){
+ const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+ for(const id in conns)conns[id].send({t:'state',S,you:id,left});
+ render();
+}
+
+/* ---------- Mitspieler ---------- */
+function join(){
+ if(!readName())return;
+ code=$('#c').value.trim();
+ if(!/^\d{4}$/.test(code)){say('Der Code hat vier Ziffern.');return}
+ say('Verbinde …');
+ peer=new Peer();
+ peer.on('open',()=>{
+  hostConn=peer.connect(PRE+code,{reliable:true});
+  hostConn.on('open',()=>hostConn.send({t:'join',name}));
+  hostConn.on('data',d=>{
+   if(d.t==='full')return reset('Der Raum ist voll.');
+   S=d.S;me=d.you;
+   if(S.phase==='play'&&shown!=='play'+S.round)deadline=Date.now()+d.left*1000;
+   say('');render();
+  });
+  hostConn.on('close',()=>{if(peer)reset('Der Gastgeber hat das Spiel verlassen.')});
+ });
+ peer.on('error',e=>reset(e.type==='peer-unavailable'?'Diesen Raum gibt es nicht. Prüfe den Code.':'Verbindungsproblem: '+e.type));
+}
+function send(d){isHost?act(me,d):hostConn.send(d)}
+const myAnswers=()=>S.cats.map((_,i)=>draft[i]||'');
+
+/* ---------- Anzeige ---------- */
+function table(){
+ return '<table>'+Object.entries(S.players).sort((a,b)=>b[1].score-a[1].score).map(([id,p])=>
+  `<tr><td>${esc(p.name)}${id===me?' (du)':''}</td><td>${S.phase==='result'?'+'+(S.points[id]||0):''}</td><td><b>${p.score}</b></td></tr>`).join('')+'</table>';
+}
+function render(){
+ const key=S.phase+S.round,fresh=key!==shown;
+ if(S.phase==='collect'){
+  if(fresh){shown=key;$('#app').innerHTML='<h2>Stopp! Stifte weg.</h2>';send({t:'answers',a:myAnswers()})}
+  return;
+ }
+ if(S.phase==='play'&&!fresh)return;
+ shown=key;
+ const app=$('#app');
+ if(S.phase==='lobby'){
+  app.innerHTML=`<h2>Raumcode</h2><div class="big">${code}</div><p>Sag diesen Code deinen Mitspielern.</p>${table()}
+  ${isHost?`<h2>Kategorien</h2><div>${[...new Set([...CATS,...S.cats])].map(c=>`<label class="chip"><input type="checkbox" ${S.cats.includes(c)?'checked':''} data-c="${esc(c)}" onchange="toggle(this)"> ${esc(c)}</label>`).join('')}</div>
+  <div class="row"><input id="own" maxlength="20" placeholder="Eigene Kategorie"><button onclick="addCat()">Hinzufügen</button></div>
+  <div class="row"><label for="t">Zeit pro Runde</label><select id="t" onchange="S.time=+this.value">${[60,120,180].map(t=>`<option value="${t}" ${t===S.time?'selected':''}>${t} Sekunden</option>`).join('')}</select></div>
+  <button class="main" onclick="startRound()">Spiel starten</button>`:'<p>Warte, bis der Gastgeber startet.</p>'}`;
+ }else if(S.phase==='play'){
+  draft={};
+  app.innerHTML=`<div class="head"><span>Runde ${S.round}</span><h2 id="clock"></h2></div><div class="big">${S.letter}</div>
+  ${S.cats.map((c,i)=>`<label for="a${i}">${esc(c)}</label><input id="a${i}" maxlength="40" autocomplete="off" oninput="typed(${i},this.value)">`).join('')}
+  <div class="row"><button class="main" id="stop" disabled onclick="send({t:'stop',a:myAnswers()})">Stopp!</button><span>Geht, sobald alles ausgefüllt ist.</span></div>`;
+  tick();
+ }else if(S.phase==='review'){
+  const y=scrollY;
+  app.innerHTML=`<h2>Prüfen: Buchstabe ${S.letter}</h2><p>Tippe auf „Ablehnen“, wenn eine Antwort nicht zählt. Die Mehrheit der anderen entscheidet.</p>`+
+  S.cats.map((c,i)=>`<h2>${esc(c)}</h2><table>`+Object.keys(S.answers).filter(p=>S.players[p]).map(p=>{
+   const a=S.answers[p][i],k=i+'|'+p,v=S.votes[k]||[];
+   return `<tr><td>${esc(S.players[p].name)}</td><td class="${valid(i,p)?'':'no'}">${esc(a||'–')}</td><td>${p!==me&&a?`<button onclick="send({t:'veto',k:'${esc(k)}'})">${v.includes(me)?'Doch ok':'Ablehnen'}</button>`:''} ${v.length||''}</td></tr>`;
+  }).join('')+'</table>').join('')+
+  `<div class="row">${isHost?'<button class="main" onclick="score()">Punkte zählen</button>':'Der Gastgeber zählt die Punkte.'}</div>`;
+  scrollTo(0,fresh?0:y);
+ }else{
+  app.innerHTML=`<h2>Punktestand nach Runde ${S.round}</h2>${table()}<div class="row">${isHost?'<button class="main" onclick="startRound()">Nächste Runde</button>':'Gleich geht es weiter.'}<button onclick="reset()">Verlassen</button></div>`;
+  scrollTo(0,0);
+ }
+}
+function typed(i,v){draft[i]=v;$('#stop').disabled=!S.cats.every((_,j)=>(draft[j]||'').trim())}
+function toggle(el){
+ const c=el.dataset.c,all=[...document.querySelectorAll('[data-c]')].filter(e=>e.checked).map(e=>e.dataset.c);
+ if(!all.length){el.checked=true;return}
+ S.cats=all;sync();
+}
+function addCat(){
+ const c=$('#own').value.trim();
+ if(c&&!S.cats.includes(c)){S.cats.push(c);sync()}
+}
+function tick(){
+ if(!S||S.phase!=='play')return;
+ const left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+ if($('#clock'))$('#clock').textContent=left+' s';
+ if(!left&&isHost)collect();
+}
+setInterval(tick,250);
+menu();
+</script>
+</body>
+</html>
