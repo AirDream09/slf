@@ -53,7 +53,7 @@ let conns={},got={},wait;
 function menu(){
  $('#app').innerHTML=`<h1>Stadt Land Fluss</h1>
  <p>${CATS.join(', ')}. Spielt gemeinsam, jeder am eigenen Gerät.</p>
- <label for="n">Dein Name</label><input id="n" maxlength="16" value="${esc(name)}">
+ <label for="n">Dein Name</label><input id="n" value="${esc(name)}">
  <div class="row"><button class="main" onclick="host()">Raum erstellen</button></div>
  <label for="c">Oder mit Code beitreten</label>
  <div class="row"><input id="c" inputmode="numeric" maxlength="4" placeholder="1234"><button onclick="join()">Beitreten</button></div>`;
@@ -96,14 +96,14 @@ function fromClient(c,d){
  const id=c.peer;
  if(d.t==='join'){
   if(Object.keys(S.players).length>=10){c.send({t:'full'});return}
-  conns[id]=c;S.players[id]={name:String(d.name).slice(0,16),score:0};sync();
+  conns[id]=c;S.players[id]={name:String(d.name),score:0};sync();
  }else if(S.players[id])act(id,d);
 }
 function act(id,d){
  if(d.t==='stop'&&S.phase==='play'){
   if(S.cats.every((_,i)=>String(d.a[i]||'').trim()))collect();
  }else if(d.t==='answers'&&S.phase==='collect'){
-  got[id]=S.cats.map((_,i)=>String(d.a[i]||'').slice(0,40));checkCollected();
+  got[id]=S.cats.map((_,i)=>String(d.a[i]||''));checkCollected();
  }else if(d.t==='veto'&&S.phase==='review'){
   const [i,p]=d.k.split('|');
   if(p===id||!S.answers[p])return;
@@ -197,13 +197,13 @@ function render(){
  if(S.phase==='lobby'){
   app.innerHTML=`<h2>Raumcode</h2><div class="big">${code}</div><p>Sag diesen Code deinen Mitspielern.</p>${table()}
   ${isHost?`<h2>Kategorien</h2><div>${[...new Set([...CATS,...S.cats])].map(c=>`<label class="chip"><input type="checkbox" ${S.cats.includes(c)?'checked':''} data-c="${esc(c)}" onchange="toggle(this)"> ${esc(c)}</label>`).join('')}</div>
-  <div class="row"><input id="own" maxlength="20" placeholder="Eigene Kategorie"><button onclick="addCat()">Hinzufügen</button></div>
+  <div class="row"><input id="own" placeholder="Eigene Kategorie"><button onclick="addCat()">Hinzufügen</button></div>
   <div class="row"><label for="t">Zeit pro Runde</label><select id="t" onchange="S.time=+this.value">${[60,120,180].map(t=>`<option value="${t}" ${t===S.time?'selected':''}>${t} Sekunden</option>`).join('')}</select></div>
   <button class="main" onclick="startRound()">Spiel starten</button>`:'<p>Warte, bis der Gastgeber startet.</p>'}`;
  }else if(S.phase==='play'){
   draft={};
   app.innerHTML=`<div class="head"><span>Runde ${S.round}</span><h2 id="clock"></h2></div><div class="big">${S.letter}</div>
-  ${S.cats.map((c,i)=>`<label for="a${i}">${esc(c)}</label><input id="a${i}" maxlength="40" autocomplete="off" oninput="typed(${i},this.value)">`).join('')}
+  ${S.cats.map((c,i)=>`<label for="a${i}">${esc(c)}</label><input id="a${i}" autocomplete="off" oninput="typed(${i},this.value)">`).join('')}
   <div class="row"><button class="main" id="stop" disabled onclick="send({t:'stop',a:myAnswers()})">Stopp!</button><span>Geht, sobald alles ausgefüllt ist.</span></div>`;
   tick();
  }else if(S.phase==='review'){
